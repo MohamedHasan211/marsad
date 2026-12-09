@@ -351,7 +351,7 @@
       "key": "reddit",
       "kind": "reddit",
       "label_ar": "ريديت",
-      "enabled": true,
+      "enabled": false,
       "interval_minutes": 120,
       "subs": [
         "Egypt"
@@ -360,7 +360,8 @@
         "freelance egypt",
         "corporate training egypt",
         "تسويق"
-      ]
+      ],
+      "reason": "ريديت قفل التسجيل العام (Responsible Builder Policy) — اتشال واتبدل بقنوات تليجرام"
     },
     {
       "key": "rss",
@@ -401,6 +402,22 @@
         "marketing",
         "consulting"
       ]
+    },
+    {
+      "key": "telegram",
+      "kind": "telegram",
+      "label_ar": "قنوات تليجرام (وظائف وفريلانس)",
+      "enabled": true,
+      "interval_minutes": 60,
+      "channels": [
+        "Freejobs5",
+        "remotejobegy",
+        "BeboJobsEgypt",
+        "workremotelyfreelance",
+        "arabonlinework",
+        "careergypt"
+      ],
+      "note": "معاينة الويب العامة t.me/s/<channel> — مفيش حساب ومفيش API"
     },
     {
       "key": "facebook_public",
