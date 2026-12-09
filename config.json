@@ -1,0 +1,276 @@
+{
+  "version": 1,
+  "business": {
+    "what": "تدريب أعمال فردي مدفوع (واحد لواحد)",
+    "segment_1": "فريلانسرز مصريين",
+    "segment_2": "شركات من 50 لـ200 موظف",
+    "market": "مصر",
+    "languages": [
+      "ar",
+      "en"
+    ]
+  },
+  "collection": {
+    "min_host_gap_seconds": 4.0,
+    "request_timeout_seconds": 25,
+    "max_items_per_source_per_cycle": 250,
+    "sleep_between_sources_seconds": 2
+  },
+  "thresholds": {
+    "min_items_for_number": 5
+  },
+  "tags": [
+    {
+      "tag": "freelancers",
+      "label_ar": "فريلانسرز",
+      "segment": "freelancers",
+      "terms": [
+        "فريلانسر",
+        "فريلانس",
+        "فريلانسرز",
+        "العمل الحر",
+        "عمل حر",
+        "مستقل",
+        "مستقلين",
+        "freelance",
+        "freelancer",
+        "freelancers",
+        "upwork",
+        "fiverr",
+        "khamsat",
+        "خمسات"
+      ]
+    },
+    {
+      "tag": "companies",
+      "label_ar": "شركات وموظفين",
+      "segment": "companies",
+      "terms": [
+        "شركة",
+        "شركات",
+        "موظفين",
+        "الموارد البشرية",
+        "إدارة الموارد البشرية",
+        "corporate",
+        "in-company",
+        "employees",
+        "hr",
+        "l&d",
+        "learning and development",
+        "training budget"
+      ]
+    },
+    {
+      "tag": "marketing_training",
+      "label_ar": "تدريب تسويق",
+      "segment": null,
+      "terms": [
+        "تدريب تسويق",
+        "كورس تسويق",
+        "دورة تسويق",
+        "تسويق",
+        "التسويق الرقمي",
+        "ماركتنج",
+        "marketing training",
+        "marketing course",
+        "digital marketing",
+        "marketing"
+      ]
+    },
+    {
+      "tag": "sales_training",
+      "label_ar": "تدريب مبيعات",
+      "segment": null,
+      "terms": [
+        "تدريب مبيعات",
+        "كورس مبيعات",
+        "مبيعات",
+        "sales training",
+        "sales course",
+        "sales"
+      ]
+    },
+    {
+      "tag": "business_training",
+      "label_ar": "تدريب أعمال",
+      "segment": null,
+      "terms": [
+        "تدريب أعمال",
+        "تدريب الشركات",
+        "تدريب الموظفين",
+        "كورس إدارة",
+        "business training",
+        "corporate training",
+        "business skills",
+        "management training"
+      ]
+    },
+    {
+      "tag": "ai_marketing",
+      "label_ar": "ذكاء اصطناعي وتسويق",
+      "segment": null,
+      "terms": [
+        "ذكاء اصطناعي",
+        "الذكاء الاصطناعي",
+        "ai marketing",
+        "ai tools",
+        "chatgpt",
+        "generative ai"
+      ]
+    },
+    {
+      "tag": "hiring",
+      "label_ar": "وظائف وتوظيف",
+      "segment": "companies",
+      "terms": [
+        "وظيفة",
+        "وظائف",
+        "توظيف",
+        "مطلوب",
+        "hiring",
+        "job opening",
+        "vacancy",
+        "recruiting"
+      ]
+    },
+    {
+      "tag": "entrepreneurship",
+      "label_ar": "ريادة أعمال",
+      "segment": null,
+      "terms": [
+        "ريادة أعمال",
+        "رائد أعمال",
+        "ستارت أب",
+        "مشروع صغير",
+        "entrepreneur",
+        "entrepreneurship",
+        "startup",
+        "small business"
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "key": "google_news_ar",
+      "kind": "google_news",
+      "label_ar": "جوجل نيوز (عربي)",
+      "enabled": true,
+      "interval_minutes": 60,
+      "hl": "ar",
+      "gl": "EG",
+      "ceid": "EG:ar",
+      "queries": [
+        "تدريب الشركات",
+        "كورس تسويق",
+        "التسويق الرقمي",
+        "فريلانسر",
+        "العمل الحر",
+        "ريادة أعمال"
+      ],
+      "max_queries_per_cycle": 6,
+      "gap_seconds": 8
+    },
+    {
+      "key": "google_news_en",
+      "kind": "google_news",
+      "label_ar": "جوجل نيوز (إنجليزي)",
+      "enabled": true,
+      "interval_minutes": 120,
+      "hl": "en-US",
+      "gl": "EG",
+      "ceid": "EG:en",
+      "queries": [
+        "corporate training Egypt",
+        "freelance Egypt",
+        "marketing training"
+      ],
+      "max_queries_per_cycle": 3,
+      "gap_seconds": 8
+    },
+    {
+      "key": "youtube",
+      "kind": "youtube",
+      "label_ar": "يوتيوب",
+      "enabled": true,
+      "interval_minutes": 180,
+      "hl": "ar",
+      "gl": "EG",
+      "max_videos_per_query": 6,
+      "enrich_top_per_query": 10,
+      "queries_ar": [
+        "تسويق",
+        "كورس تسويق",
+        "تدريب مبيعات",
+        "العمل الحر",
+        "فريلانسر",
+        "ريادة أعمال"
+      ],
+      "queries_en": [
+        "business training"
+      ]
+    },
+    {
+      "key": "reddit",
+      "kind": "reddit",
+      "label_ar": "ريديت",
+      "enabled": true,
+      "interval_minutes": 120,
+      "subs": [
+        "Egypt"
+      ],
+      "queries": [
+        "freelance egypt",
+        "corporate training egypt",
+        "تسويق"
+      ]
+    },
+    {
+      "key": "rss",
+      "kind": "rss",
+      "label_ar": "مواقع ومدونات",
+      "enabled": true,
+      "interval_minutes": 90,
+      "feeds": [
+        {
+          "url": "https://enterprise.press/feed",
+          "label": "إنتربرايز"
+        },
+        {
+          "url": "https://www.dailynewsegypt.com/feed/",
+          "label": "ديلي نيوز إيجيبت"
+        },
+        {
+          "url": "https://arabnet.me/feed/",
+          "label": "عرب نت"
+        },
+        {
+          "url": "https://www.socialmediatoday.com/feeds/news/",
+          "label": "سوشيال ميديا توداي"
+        },
+        {
+          "url": "https://blog.hubspot.com/marketing/rss.xml",
+          "label": "هاب سبوت ماركتنج"
+        }
+      ]
+    },
+    {
+      "key": "hn",
+      "kind": "hn",
+      "label_ar": "هاكر نيوز",
+      "enabled": true,
+      "interval_minutes": 240,
+      "queries": [
+        "marketing",
+        "consulting"
+      ]
+    },
+    {
+      "key": "facebook_public",
+      "kind": "facebook_public",
+      "label_ar": "فيسبوك (صفحات عامة)",
+      "enabled": false,
+      "interval_minutes": 1440,
+      "reason": "صفحات فيسبوك العامة مش بتتقرا من غير تسجيل دخول — دي المرحلة التانية"
+    }
+  ]
+}
