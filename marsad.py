@@ -47,6 +47,11 @@ DASHBOARD_PATH = ROOT / "dashboard.html"
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
 MIN_N = 5          # أقل عدد عناصر نقدر نبني عليه رقم
+try:
+    import analyse as analysis
+except Exception:          # لو الملف مش موجود، الأداة تكمل من غيره
+    analysis = None
+
 SCHEMA_VERSION = 1
 
 # ---------------------------------------------------------------- utilities
@@ -1303,6 +1308,22 @@ def write_report(cfg, conn, log, day=None):
     add("المخزن: `data/marsad.db`  ")
     add("ملف الأرقام: `dashboard.html`")
     add("")
+    if analysis is not None:
+        try:
+            section, _res = analysis.report_section(conn, cfg)
+            add(section)
+        except Exception as exc:
+            log.exception("تحليل: فشل")
+            add("## اللي بيتحرك في السوق دلوقتي")
+            add("")
+            add("طبقة التحليل وقعت وهي بتشتغل (%s: %s). الأرقام تحت زي ما هي، ومفيش حكم من غيرها."
+                % (type(exc).__name__, exc))
+            add("")
+    else:
+        add("## اللي بيتحرك في السوق دلوقتي")
+        add("")
+        add("ملف التحليل `analyse.py` مش موجود جنب `marsad.py`، فمفيش قسم حركة السوق في التقرير ده.")
+        add("")
     add("## الأرقام")
     add("")
     add("- النهاردة: **%s** عنصر جديد من %d %s." % (
@@ -1452,6 +1473,52 @@ def esc(s):
     return html.escape(str(s if s is not None else ""))
 
 
+def md_to_html(text):
+    """تحويل بسيط للنص الماركداون اللي بيطلع من التحليل لعناصر HTML."""
+    out = []
+    in_list = False
+
+    def close_list():
+        if in_list:
+            out.append("</ul>")
+
+    for raw in (text or "").splitlines():
+        line = raw.rstrip()
+        if not line.strip():
+            close_list()
+            in_list = False
+            continue
+        body = line
+        tag = "p"
+        for pref, t in (("### ", "h3"), ("## ", "h2"), ("> ", "gap"), ("- ", "li")):
+            if line.startswith(pref):
+                body = line[len(pref):]
+                tag = t
+                break
+        body = esc(body)
+        body = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", body)
+        body = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r"<a href=\"\2\">\1</a>", body)
+        if tag in ("h2", "h3"):
+            close_list()
+            in_list = False
+            out.append("<%s>%s</%s>" % (tag, body, tag))
+        elif tag == "gap":
+            close_list()
+            in_list = False
+            out.append("<div class='gap'>%s</div>" % body)
+        elif tag == "li":
+            if not in_list:
+                out.append("<ul class='ana'>")
+                in_list = True
+            out.append("<li>%s</li>" % body)
+        else:
+            close_list()
+            in_list = False
+            out.append("<p>%s</p>" % body)
+    close_list()
+    return "\n".join(out)
+
+
 def write_dashboard(cfg, conn, log):
     nums = collect_numbers(conn, cfg)
     vol = nums["volume"]
@@ -1518,6 +1585,18 @@ def write_dashboard(cfg, conn, log):
     gaps_html = "".join("<div class='gap'>%s</div>" % esc(g) for g in nums["gaps"]) or \
         "<div class='gap'>مفيش فجوات مسجّلة في الدورة دي.</div>"
 
+    analysis_html = ""
+    if analysis is not None:
+        try:
+            _txt, _res = analysis.report_section(conn, cfg)
+            analysis_html = "<div class='analysis'>%s</div>" % md_to_html(_txt)
+        except Exception:
+            log.exception("dashboard: تحليل فشل")
+            analysis_html = ("<div class='gap'>قسم حركة السوق وقع وهو بيشتغل. "
+                             "الأرقام تحت زي ما هي.</div>")
+    else:
+        analysis_html = "<div class='gap'>analyse.py مش موجود جنب marsad.py.</div>"
+
     html_doc = """<!DOCTYPE html>
 <html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -1525,6 +1604,8 @@ def write_dashboard(cfg, conn, log):
 <h1>مرصد — أرقام النهاردة</h1>
 <div class="sub">آخر تحديث: %s — كل رقم تحتيه أساسه: عدد العناصر، الفترة، والمصدر.<br>
 المصادر المفتوحة بس. مفيش تسجيل دخول، مفيش تخمين.</div>
+
+<!--ANALYSIS-->
 
 <div class="cards">
   <div class="card"><div class="k">عناصر النهاردة</div><div class="v num">%s</div>
@@ -1580,6 +1661,7 @@ def write_dashboard(cfg, conn, log):
         if rd_rows else "<div class='gap'>ريديت مرجّعش بيانات في الفترة دي.</div>",
         seg_rows, gaps_html, "".join(health_rows),
     )
+    html_doc = html_doc.replace("<!--ANALYSIS-->", analysis_html)
     DASHBOARD_PATH.write_text(html_doc, encoding="utf-8")
     log.info("داشبورد: %s", DASHBOARD_PATH)
     return DASHBOARD_PATH, nums
@@ -1930,6 +2012,8 @@ def main(argv=None):
     pq = sub.add_parser("query", help="استعلام قراءة على المخزن")
     pq.add_argument("sql")
     sub.add_parser("export", help="تصدير JSON لكل الأدوات")
+    sub.add_parser("analyse", help="تحليل حركة السوق وزوايا البوستات")
+    sub.add_parser("history", help="لقطات الموضوعات اليومية")
     sub.add_parser("status", help="حالة المصادر")
     sub.add_parser("doctor", help="فحص الجهاز والمصادر")
     args = p.parse_args(argv)
@@ -1965,6 +2049,22 @@ def main(argv=None):
         conn = connect()
         path, n = export_json(cfg, conn, log)
         print("التصدير: %s (%s عنصر)" % (path, fmt_num(n)))
+        return 0
+    if args.cmd == "analyse":
+        if analysis is None:
+            print("MISSING analyse.py next to marsad.py")
+            return 1
+        conn = connect()
+        text, _res = analysis.report_section(conn, cfg)
+        print(text)
+        return 0
+    if args.cmd == "history":
+        if analysis is None:
+            print("MISSING analyse.py next to marsad.py")
+            return 1
+        conn = connect()
+        for row in analysis.history(conn):
+            print(row["day"], row["tag"], row["items"], row["stories"], row["sources"])
         return 0
     if args.cmd == "status":
         conn = connect()
