@@ -42,7 +42,8 @@
       ],
       "exclude": [
         "فري لانسر جهادي"
-      ]
+      ],
+      "weight": 1.0
     },
     {
       "tag": "companies",
@@ -74,7 +75,8 @@
         "startup",
         "startups",
         "الشركات الناشئة"
-      ]
+      ],
+      "weight": 1.0
     },
     {
       "tag": "marketing_training",
@@ -91,7 +93,8 @@
         "marketing course",
         "digital marketing",
         "marketing"
-      ]
+      ],
+      "weight": 0.7
     },
     {
       "tag": "sales_training",
@@ -104,7 +107,8 @@
         "sales training",
         "sales course",
         "sales"
-      ]
+      ],
+      "weight": 0.9
     },
     {
       "tag": "business_training",
@@ -119,7 +123,8 @@
         "corporate training",
         "business skills",
         "management training"
-      ]
+      ],
+      "weight": 1.0
     },
     {
       "tag": "ai_marketing",
@@ -132,7 +137,8 @@
         "ai tools",
         "chatgpt",
         "generative ai"
-      ]
+      ],
+      "weight": 0.65
     },
     {
       "tag": "hiring",
@@ -147,7 +153,8 @@
         "job opening",
         "vacancy",
         "recruiting"
-      ]
+      ],
+      "weight": 0.9
     },
     {
       "tag": "entrepreneurship",
@@ -169,7 +176,8 @@
         "ستارت اب",
         "شركات ناشئة",
         "مشروع صغير"
-      ]
+      ],
+      "weight": 0.65
     },
     {
       "tag": "pricing",
@@ -185,7 +193,8 @@
         "raise rates",
         "price increase",
         "hourly rate"
-      ]
+      ],
+      "weight": 1.0
     },
     {
       "tag": "client_acquisition",
@@ -202,7 +211,8 @@
         "find clients",
         "cold email",
         "outreach"
-      ]
+      ],
+      "weight": 1.0
     },
     {
       "tag": "linkedin",
@@ -212,7 +222,8 @@
         "لينكدإن",
         "لينكدان",
         "linkedin"
-      ]
+      ],
+      "weight": 0.8
     },
     {
       "tag": "cv_profile",
@@ -226,7 +237,8 @@
         "resume",
         "portfolio",
         "بورتفوليو"
-      ]
+      ],
+      "weight": 0.85
     },
     {
       "tag": "remote_work",
@@ -239,7 +251,8 @@
         "work from home",
         "remote job",
         "workcation"
-      ]
+      ],
+      "weight": 0.85
     },
     {
       "tag": "online_courses",
@@ -255,7 +268,8 @@
         "e-learning",
         "التعلم الإلكتروني",
         "منصة تعليم"
-      ]
+      ],
+      "weight": 0.8
     },
     {
       "tag": "money_terms",
@@ -269,7 +283,8 @@
         "late payment",
         "مستحقات",
         "الدفع"
-      ]
+      ],
+      "weight": 0.9
     }
   ],
   "sources": [
@@ -400,6 +415,7 @@
     "window_days": 7,
     "top_n": 4,
     "dedupe_threshold": 0.55,
-    "min_items": 5
+    "min_items": 5,
+    "evergreen_days": 90
   }
 }
