@@ -15,7 +15,7 @@
 
 import math
 import re
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 # ---------------------------------------------------------------- نصوص عربية
 
@@ -89,6 +89,18 @@ def _li(text):
     if t.startswith("ال") and len(t) > 3:
         return "لل" + t[2:]
     return "لـ" + t
+
+
+def _nw(n, one, two, few, many):
+    """عدد مع الكلمة الصح: «عنصر واحد»، «عنصرين»، «8 عناصر»، «59 عنصر»."""
+    n = int(n or 0)
+    if n == 1:
+        return one
+    if n == 2:
+        return two
+    if 3 <= n <= 10:
+        return "%d %s" % (n, few)
+    return "%d %s" % (n, many)
 
 
 def fmt_num(n):
@@ -280,41 +292,207 @@ def _audience(tag, cfg):
     return "الجمهور اللي بيتابع المجال ده"
 
 
-def _angle(tag, stat, cfg):
-    """زاوية واحدة محددة، مبنية على اللي اتجمع فعلًا — من غير كلام عام."""
+def _is_fresh(item, start_day, today_day):
+    """عنصر جديد فعلًا ولا حاجة قديمة رجعت تظهر تاني؟ (فيديو من 2019 مش حركة السوق النهاردة)"""
+    pub = (item.get("published_at") or "")[:10]
+    if not pub or len(pub) != 10:
+        return True
+    try:
+        d = date.fromisoformat(pub)
+    except Exception:
+        return True
+    t = date.fromisoformat(today_day)
+    return (t - d).days <= 90
+
+
+_JOB_WORDS = ("مطلوب", "وظيفة", "وظائف", "فرصة عمل", "فرص عمل", "تعلن", "توظيف",
+              "hiring", "job", "vacancy", "recruit", "we are hiring")
+_JOB_STRONG = ("مطلوب", "hiring", "vacancy", "we are hiring", "recruit", "تعلن", "توظيف")
+
+def _is_fresh(item, start_day, today_day):
+    """عنصر جديد فعلًا ولا حاجة قديمة رجعت تظهر تاني؟ (فيديو من 2019 مش حركة السوق النهاردة)"""
+    pub = (item.get("published_at") or "")[:10]
+    if not pub or len(pub) != 10:
+        return True
+    try:
+        d = date.fromisoformat(pub)
+    except Exception:
+        return True
+    t = date.fromisoformat(today_day)
+    return (t - d).days <= 90
+
+
+_JOB_WORDS = ("مطلوب", "وظيفة", "وظائف", "فرصة عمل", "فرص عمل", "تعلن", "توظيف",
+              "hiring", "job", "vacancy", "recruit", "we are hiring")
+_JOB_STRONG = ("مطلوب", "hiring", "vacancy", "we are hiring", "recruit", "تعلن", "توظيف")
+
+
+def _looks_like_job(title):
+    t = (title or "").lower()
+    return any(w in t for w in _JOB_WORDS)
+
+
+def _job_score(title):
+    t = (title or "").lower()
+    return sum(2 for w in _JOB_STRONG if w in t) + sum(1 for w in _JOB_WORDS if w in t)
+
+
+# كل زاوية ليها قفلتها الخاصة — ممنوع نفس الجملة الأخيرة في تقرير واحد
+_CLOSE = {
+    "repeated_story": (
+        "واقفل بسؤال مفتوح: مين فيكم شاف الخبر ده؟ واللي يرد، ابعتله موعد تشخيص 20 دقيقة.",
+        "واقفل بطلب واحد: «ابعتلي اسم الشركة وأنا أقولك إيه اللي محتاج تدريب فعلًا» — مش بعرض ورشة في البوست."),
+    "repeated_story_flip": (
+        "وأول 5 ردود جدية تاخد تشخيص مجاني 20 دقيقة، مفيش حاجة تتباع في البوست نفسه.",
+        "وأول 5 ردود من مديري HR تاخد مراجعة مجانية لخطة التدريب بتاعتهم."),
+    "repeated_story_company": (
+        "واقفل بعرض ورشة 3 ساعات بتتقاس قبل وبعد، على الخبر نفسه مش على شركة.",
+        "واقفل بعرض ورشة 3 ساعات بتتقاس قبل وبعد، مش بدعوة عامة للتواصل."),
+    "hiring_signal": (
+        "واقفل بـ«ابعتلي الـCV وأنا أقولك ناقصك إيه» — ده اللي بيخلي الناس ترد.",
+        "واقفل بـ«ابعتلي إعلانات الشغل اللي بتوظفها وأنا أقولك المهارة اللي بتدفع فيها أكتر»."),
+    "volume_no_repeat": (
+        "واقفل بـ«ابعتلي كلمة (ليستة) وأنا أبعتهالك» بدل أي دعوة بيع.",
+        "واقفل بـ«ابعتلي (ليستة) وأنا أبعتهالك» — ورق مش عرض."),
+    "breadth": (
+        "واقفل بدعوة لتشخيص مجاني 20 دقيقة، مش بدعوة للشراء.",
+        "واقفل بعرض الورشة على مدير HR، وسيب التشخيص للفريلانسر."),
+    "hiring_signal_soft": (
+        "واقفل بسؤال: المهارة دي عندك ولا لأ؟ الردود هتقولك مين محتاج إيه.",
+        "واقفل بسؤال: الشركة بتوظف على المهارة دي ولا بتدرب عليها؟"),
+    "decline": (
+        "واقفل بسؤال: إيه اللي اتغير في شغلك انت؟ الردود هي اللي هتقولك تعمل إيه.",
+        "واقفل بسؤال: الشركة بتدفع في الحاجة دي أكتر ولا أقل من السنة اللي فاتت؟"),
+    "growth": (
+        "واقفل بـ«لو ده اللي بتشتغل فيه، ابعتلي وأنا أقولك تبدأ منين».",
+        "واقفل بـ«لو الشركة بتشتري الحاجة دي، ابعتلي وأنا أقولك تقيسها إزاي»."),
+    "fresh_video": (
+        "واقفل بسؤال للجمهور اللي شاف الفيديو، واللي يرد أبعتله موعد 20 دقيقة.",
+        "واقفل بسؤال لمدير HR اللي شاف الفيديو، واللي يرد أبعتله أجندة الورشة."),
+    "story_react": (
+        "واقفل بسؤال واحد صريح، واللي يرد ابعتله الليستة.",
+        "واقفل بسؤال واحد صريح لمدير HR، واللي يرد ابعتله أجندة الورشة."),
+    "companies_default": (
+        "واقفل بعرض ورشة 3 ساعات بتتقاس قبل وبعد.",
+        "واقفل بعرض ورشة 3 ساعات بتتقاس قبل وبعد."),
+    "default_freelancer": (
+        "وآخر بوست فيه دعوة واضحة: تشخيص مجاني 20 دقيقة.",
+        "وآخر بوست فيه دعوة واضحة: مراجعة مجانية لخطة التدريب."),
+}
+
+
+def _close(shape, seg):
+    pair = _CLOSE.get(shape) or _CLOSE["default_freelancer"]
+    return pair[1] if seg == "companies" else pair[0]
+
+
+def _angle(tag, stat, cfg, used=None):
+    """(شكل الزاوية، نصها) — كل شكل بيتستخدم مرة واحدة في التقرير، والزاوية مبنية على دليل مش على قالب."""
+    used = used or set()
     label = tag.get("label_ar") or tag["tag"]
     audience = _audience(tag, cfg)
-    top = stat.get("top_story")
-    kw = stat.get("top_term") if stat.get("top_term_on_topic") else None
+    seg = tag.get("segment")
+    top = stat.get("top_story") or {}
     n = stat.get("n") or 0
+    stories = stat.get("stories") or 0
+    srcs = stat.get("sources") or 0
     change = stat.get("change_pct")
-    yt = stat.get("top_youtube")
+    src_names = [stat.get("label_sources", {}).get(k, k) for k in (top.get("source_keys") or [])][:3]
+    src_txt = "، ".join(src_names) if src_names else "أكتر من مصدر"
+    story = clean_title(top.get("title") or "", 110)
+    job_ads = stat.get("job_ads") or 0
+    job_ratio = (job_ads / float(n)) if n else 0.0
+    ads_sample = (stat.get("job_ad_titles") or [label])[0]
+    cands = []
 
-    if top and top.get("sources", 0) >= 2:
-        return ("فيديو 3 دقايق على الخبر اللي اتكرر في %d مصادر: «%s». "
-                "قول يعني إيه %s، و3 خطوات يعملها الأسبوع ده، واقفل بسؤال عن %s."
-                % (top["sources"], clean_title(top["title"], 110), _li(audience), kw or label))
-    if yt and yt.get("views"):
-        return ("فيديو رد على «%s» (%s مشاهدة): خد الوعد اللي في العنوان وقايسه بالواقع عند %s، "
-                "واقفل بمراجعة 15 دقيقة."
-                % (clean_title(yt["title"], 100), fmt_num(yt["views"]), audience))
+    def add(pri, shape, body):
+        cands.append((pri, shape, body.strip() + " " + _close(shape, seg)))
+
+    if top and top.get("sources", 0) >= 2 and story:
+        add(10, "repeated_story", (
+            "ريل 60 ثانية على «{story}» — الخبر ده جه من {nsrc} مصادر ({srcs})، يعني {label} بقت على "
+            "طاولة ناس كتير. قول {aud} إيه اللي يتغير في شغله الأسبوع ده بسببه."
+        ).format(story=story, nsrc=top["sources"], srcs=src_txt, label=label, aud=_li(audience)))
+        add(9.5, "repeated_story_flip", (
+            "بوست سؤال: «{story}» اتكرر في {nsrc} مصادر ({srcs}). اقلبه لسؤال {aud}: مين فيهم هيتأثر "
+            "فعلًا النهاردة، واستنى الردود قبل ما تبيع أي حاجة."
+        ).format(story=story, nsrc=top["sources"], srcs=src_txt, aud=_li(audience)))
+        if seg == "companies":
+            add(9.6, "repeated_story_company", (
+                "بوست لمدير HR في شركة 50–200: «{story}» (اتكرر في {nsrc} مصادر). اطلب منه يقيس حاجة "
+                "واحدة قبل أي تدريب — لأن اللي بيوافق على ميزانية تدريب محتاج رقم مش كلام."
+            ).format(story=story, nsrc=top["sources"]))
+
+    if job_ads >= 3 and job_ratio >= 0.6:
+        add(8.5, "hiring_signal", (
+            "بوست للفريلانسر اللي بيدور على شغل: {ads} في {label} الأسبوع ده (منهم «{sample}»)، والمهارة "
+            "اللي بتتكرر فيهم هي اللي بتتدفع. اعمل ليستة المهارات من الإعلانات نفسها، وقول ناقص مين إيه."
+        ).format(ads=_nw(job_ads, "إعلان شغل واحد", "إعلانين شغل", "إعلانات شغل", "إعلان شغل"),
+                 label=label, sample=ads_sample))
+
+    if change is not None and change <= -25:
+        add(8.4 if change <= -40 else 6.5, "decline", (
+            "الموضوع نزل {p}% الأسبوع ده ({n} مقابل {prev}). بوست «اللي كان بيمشي قبل 6 شهور مش بيمشي "
+            "دلوقتي»: 3 أسباب من العناصر اللي اتجمعت."
+        ).format(p=abs(change), n=fmt_num(n), prev=fmt_num(stat.get("n_prev") or 0)))
+
     if change is not None and change >= 40:
-        hook = (" منها «%s»" % clean_title(top["title"], 90)) if top and top.get("title") else ""
-        return ("كاروسيل 6 سلايد من %s عنصر اتجمعوا في %s%s: كل سلايد جملة من اللي اتكتب فعلًا، "
-                "والسلايد الأخير رأيك في %s وإزاي يتحول لفلوس عند %s."
-                % (fmt_num(n), label, hook, kw or label, audience))
-    if tag.get("segment") == "companies":
-        story = top["title"] if top and top.get("title") else None
-        if story:
-            return ("بوست لمدير HR: خد الخبر «%s» وقول إيه اللي بيفرق فعلًا في تدريب فريق 50–200 واحد، "
-                    "واهدي البوست لعرض تدريب داخلي 3 ساعات." % clean_title(story, 100))
-        return ("بوست لمدير HR: «%s مش مشكلة تدريب، مشكلة مين المسؤول» — هات 3 أمثلة من اللي اتجمع "
-                "وقول المهارة اللي بتتكرر في الإعلانات." % (kw or label))
-    if top and top.get("title"):
-        return ("بوست تحليلي على «%s»: إيه اللي يعني %s، ومثال واحد من شغلك، وآخر سطر سؤال يفتح كلام."
-                % (clean_title(top["title"], 100), _li(audience)))
-    return ("3 بوستات قصيرة، كل واحد يشرح %s بمثال من %s عنصر اتجمعوا الأسبوع ده، "
-            "وآخر بوست فيه عرض واضح %s." % (kw or label, fmt_num(n), _li(audience)))
+        add(8.3, "growth", (
+            "الموضوع زاد {p}% الأسبوع ده ({n} عنصر من {srcs} مصادر). بوست «الناس بدأت تسأل عن {label}»: "
+            "مثال واحد من شغل {aud}، وسبب واحد إن الموضوع ده بقى مهم دلوقتي."
+        ).format(p=change, n=fmt_num(n), srcs=srcs, label=label, aud=_li(audience)))
+
+    if srcs >= 3 and stories >= 40 and top.get("sources", 0) < 2:
+        add(8, "volume_no_repeat", (
+            "{stories} قصة مختلفة في {label} الأسبوع ده من {srcs} مصادر، ومفيش خبر واحد اتكرر فيهم: يعني "
+            "السوق بيتكلم في الموضوع ده من كل ناحية، والجمهور مش قاعد يقرا خبر واحد. بوست: «أكتر 3 أسئلة "
+            "بتتكرر في {stories} قصة عن {label}» — هات الأسئلة من العناصر نفسها، وجاوب واحد بس."
+        ).format(stories=fmt_num(stories), label=label, srcs=srcs))
+
+    if srcs >= 3 and stories >= 4:
+        add(7.5, "breadth", (
+            "كاروسيل 6 سلايد من {n} عنصر و{stories} قصة من {srcs} مصادر: كل سلايد جملة واحدة من اللي "
+            "اتكتب فعلًا في {label}، والسلايد الأخير: {aud} يجيب منها إيه — لأن اللي بيتابع {label} "
+            "بيدور على ترتيب مش على خبر."
+        ).format(n=fmt_num(n), stories=fmt_num(stories), srcs=srcs, label=label, aud=_li(audience)))
+
+    if job_ads >= 3:
+        add(7, "hiring_signal_soft", (
+            "بوست للفريلانسر اللي بيدور على شغل: من {n} عنصر اتجمعوا في {label}، {ads} ({sample}). هات "
+            "المهارات اللي بتتكرر فيهم، وقارنها بالمهارات اللي هو بيقول إنه بيدور عليها."
+        ).format(n=fmt_num(n), label=label, sample=ads_sample,
+                 ads=_nw(job_ads, "واحد منهم إعلان شغل", "اتنين منهم إعلانات شغل",
+                         "منهم إعلانات شغل", "منهم إعلان شغل")))
+
+    yt = stat.get("top_youtube")
+    if yt and yt.get("views") and yt.get("fresh"):
+        add(6, "fresh_video", (
+            "فيديو رد على «{title}» ({views} مشاهدة): قول اللي الفيديو سايبه، وجاوب السؤال اللي {aud} "
+            "بيسأله بعد ما يتفرج عليه."
+        ).format(title=clean_title(yt["title"], 100), views=fmt_num(yt["views"]), aud=_li(audience)))
+
+    if story:
+        add(5, "story_react", (
+            "بوست على «{story}» في {label}: اشرح الخبر في سطرين، وقول {aud} رأيك في حاجة واحدة فيه "
+            "بالظبط، واقفل بسؤال يفتح كلام."
+        ).format(story=story, label=label, aud=_li(audience)))
+
+    if seg == "companies":
+        add(1, "companies_default", (
+            "بوست لمدير HR: «{label} مش مشكلة تدريب، مشكلة مين المسؤول» — هات 3 أمثلة من اللي اتجمع عن "
+            "{label}، وقيس كل واحدة بمهارة مطلوبة في إعلانات الشغل."
+        ).format(label=label))
+    else:
+        add(1, "default_freelancer", (
+            "3 بوستات قصيرة، كل واحد يشرح {label} بمثال من {n} عنصر اتجمعوا الأسبوع ده."
+        ).format(label=label, n=fmt_num(n)))
+
+    cands.sort(key=lambda c: -c[0])
+    for _pri, shape, text in cands:
+        if shape not in used:
+            return shape, text
+    _pri, shape, text = cands[0]
+    return shape + "_alt", text
 
 
 # ---------------------------------------------------------------- الحساب
@@ -446,13 +624,26 @@ def analyse(conn, cfg, days=7, top_n=None, threshold=None, today=None):
         yt_rows = [r for r in now_rows if (r.get("views") or 0) > 0]
         top_youtube = None
         if yt_rows:
-            best_yt = max(yt_rows, key=lambda r: r["views"])
+            best_yt = max(yt_rows, key=lambda r: (r["views"], _is_fresh(r, start_s, today_s)))
             top_youtube = {"title": best_yt.get("title") or "", "url": best_yt.get("url") or "",
-                           "views": int(best_yt["views"])}
+                           "views": int(best_yt["views"]),
+                           "fresh": _is_fresh(best_yt, start_s, today_s)}
 
-        momentum = 1.0 + min(max(change or 0, -50), 200) / 200.0
-        breadth = 1.0 + 0.15 * min(len(sources), 5)
-        score = len(clusters) * momentum * breadth + 0.5 * math.log1p(eng)
+        fresh_rows = [r for r in now_rows if _is_fresh(r, start_s, today_s)]
+        job_ad_items = [r for r in now_rows if _looks_like_job(r.get("title"))]
+        multi = [c for c in clusters if len(c["sources"]) >= 2]
+        eng_fresh = max((r["eng"] for r in fresh_rows if r["eng"] > 0), default=0)
+        weight = float(tag.get("weight", 1.0) or 1.0)
+        change_term = math.log2(1 + abs(change) / 20.0) if change is not None else 0.0
+        eng_term = min(0.8 * math.log2(1 + eng_fresh) / 12.0, 0.8)
+        score = weight * (2.5 * math.log2(1 + len(multi))
+                          + 1.0 * math.log2(1 + len(clusters))
+                          + 0.4 * math.log2(1 + len(fresh_rows))
+                          + change_term) + eng_term
+        # شرط الحركة: عناصر كفاية، وقصص متعددة، ودليل جديد مش فيديو قديم واحد
+        eligible = (n_now >= min_n and len(clusters) >= 3
+                    and len(fresh_rows) >= max(3, min_n - 2)
+                    and (len(multi) >= 1 or len(clusters) >= 5))
 
         on_topic = False
         if top_term:
@@ -467,8 +658,13 @@ def analyse(conn, cfg, days=7, top_n=None, threshold=None, today=None):
             "sources": len(sources), "source_keys": sources, "engagement": eng,
             "engagement_items": len(eng_rows),
             "top_story": top_cluster, "top_term": top_term, "top_youtube": top_youtube,
+            "multi_story": len(multi), "fresh": len(fresh_rows), "stale": n_now - len(fresh_rows),
+            "job_ads": len(job_ad_items),
+            "job_ad_titles": [clean_title(r.get("title") or "", 100)
+                              for r in sorted(job_ad_items, key=lambda r: -_job_score(r.get("title")))[:3]],
             "score": round(score, 2), "sufficient": n_now >= min_n,
-            "comparable": change is not None,
+            "eligible": bool(eligible), "comparable": change is not None,
+            "label_sources": {k: labels.get(k, k) for k in sources},
             "evidence": [{"title": clean_title(c["items"][0].get("title") or ""),
                           "url": c["items"][0].get("url") or "",
                           "source": labels.get(c["items"][0]["source_key"], c["items"][0]["source_key"]),
@@ -479,12 +675,23 @@ def analyse(conn, cfg, days=7, top_n=None, threshold=None, today=None):
                                                                   -len(c["sources"]),
                                                                   -max((i["eng"] for i in c["items"]), default=0)))[:3]],
         }
-        stat["angle"] = _angle(tag_map.get(key, tag), stat, cfg)
         stats.append(stat)
 
-    ranked = [s for s in stats if s["sufficient"] and s["stories"] > 0]
+    ranked = [s for s in stats if s["eligible"]]
     ranked.sort(key=lambda s: -s["score"])
     movers = ranked[:top_n]
+    used_shapes = set()
+    mover_ids = {id(x) for x in movers}
+    for st in movers:                      # بالترتيب اللي هيظهر في التقرير
+        shape, text = _angle(tag_map.get(st["tag"], {"tag": st["tag"]}), st, cfg, used_shapes)
+        used_shapes.add(shape)
+        st["angle_shape"] = shape
+        st["angle"] = text
+    for st in stats:
+        if id(st) not in mover_ids:
+            shape, text = _angle(tag_map.get(st["tag"], {"tag": st["tag"]}), st, cfg, set())
+            st["angle_shape"] = shape
+            st["angle"] = text
     thin = [s for s in stats if not s["sufficient"]]
 
     result = {
@@ -531,8 +738,9 @@ def _change_text(s, min_n):
         sign = "+" if s["change_pct"] >= 0 else ""
         return "%s%d%% عن الأسبوع اللي فات" % (sign, s["change_pct"])
     if s["n_prev"] == 0:
-        return "مفيش بيانات للأسبوع اللي فات"
-    return "المقارنة مش ممكنة (%d عنصر الأسبوع اللي فات والحد الأدنى %d)" % (s["n_prev"], min_n)
+        return "مفيش أسبوع سابق في المخزن لسه"
+    return "المقارنة مش ممكنة (%s الأسبوع اللي فات والحد الأدنى %d)" % (
+        _nw(s["n_prev"], "عنصر واحد", "عنصرين", "عناصر", "عنصر"), min_n)
 
 
 def _mover_block(idx, s, labels, min_n):
@@ -542,15 +750,25 @@ def _mover_block(idx, s, labels, min_n):
                   s["sources"], _change_text(s, min_n)))
     out.append("")
     move = []
-    if s.get("top_story") and s["top_story"]["sources"] >= 2:
-        move.append("الخبر اللي اتكرر في %d مصادر: «%s»." % (
-            s["top_story"]["sources"], clean_title(s["top_story"]["title"], 120)))
-    if s.get("top_term") and s.get("top_term_on_topic"):
-        kind = "تعبير" if " " in s["top_term"] else "كلمة"
-        move.append("أكتر %s بيتكرر في عناصره: «%s»." % (kind, s["top_term"]))
+    labels_src = s.get("label_sources") or {}
+    top = s.get("top_story") or {}
+    if top.get("sources", 0) >= 2:
+        names = "، ".join(labels_src.get(k, k) for k in (top.get("source_keys") or [])[:4])
+        move.append("الخبر اللي اتكرر فعلًا: «%s» — جه من %d مصادر (%s)، و%d عنصر."
+                    % (clean_title(top.get("title") or "", 120), top["sources"], names, top.get("items", 0)))
+    if s.get("multi_story"):
+        move.append("%d قصة من %d اتكررت في أكتر من مصدر."
+                    % (s["multi_story"], s.get("stories", 0)))
+    elif s.get("stories"):
+        move.append("%d قصة، مفيش واحدة فيهم اتكررت في أكتر من مصدر — يعني الخبر لسه في مكان واحد."
+                    % s["stories"])
+    if s.get("stale"):
+        move.append("%s (منشور قبل 90 يوم) اتشال من حساب التفاعل."
+                    % _nw(s["stale"], "عنصر قديم واحد", "عنصرين قدام", "عناصر قديمة", "عنصر قديم"))
     if s["engagement"]:
-        move.append("أعلى تفاعل على عنصر واحد: %s، و%s عنصر عندهم أرقام تفاعل متاحة."
-                    % (fmt_num(s["engagement"]), fmt_num(s.get("engagement_items", 0))))
+        move.append("أعلى تفاعل على عنصر واحد: %s، و%s عندهم أرقام تفاعل متاحة."
+                    % (fmt_num(s["engagement"]),
+                       _nw(s.get("engagement_items", 0), "عنصر واحد", "عنصرين", "عناصر", "عنصر")))
     if not move:
         move.append("عناصره مبعثرة على %s قصة من غير خبر واحد مسيطر." % fmt_num(s["stories"]))
     out.append("**اللي بيتحرك:** " + " ".join(move))
@@ -575,14 +793,20 @@ def report_section(conn, cfg, days=7, top_n=None, today=None):
     add = L.append
     add("## اللي بيتحرك في السوق دلوقتي")
     add("")
-    add("**الأساس:** %s عنصر من %d مصادر، من %s لـ%s (%d أيام). المقارنة مع %s إلى %s. "
-        "بعد دمج الخبر اللي جاي من أكتر من مصدر: **%s قصة مختلفة** الأسبوع ده مقابل %s الأسبوع اللي فات."
-        % (fmt_num(res["items_now"]), res["sources_now"], w["start"], w["end"], w["days"],
-           w["prev_start"], w["prev_end"], fmt_num(res["stories_now"]), fmt_num(res["stories_prev"])))
-    add("")
     if res["items_prev"] == 0:
-        add("> المقارنة الأسبوعية مش ممكنة لسه: مفيش عناصر متجمعة من الأسبوع اللي فات في المخزن. "
-            "الترتيب تحت مبني على عدد العناصر وعدد القصص وعدد المصادر والتفاعل، مش على التغيير.")
+        add("**الأساس:** %s عنصر من %d مصادر، من %s لـ%s (%d أيام). بعد دمج الخبر اللي جاي من أكتر من مصدر: "
+            "**%s قصة مختلفة**." % (fmt_num(res["items_now"]), res["sources_now"], w["start"], w["end"],
+                                    w["days"], fmt_num(res["stories_now"])))
+        add("")
+        add("> **مفيش أسبوع سابق في المخزن لسه، فمفيش مقارنة أسبوعية.** الأرقام اللي تحت هي حجم الكلام "
+            "الأسبوع ده: عدد العناصر، عدد القصص، عدد المصادر، والتفاعل. أول مقارنة حقيقية تبقى متاحة بعد "
+            "ما يعدّي أسبوع كامل من الجمع — ومش هحسبها قبل كده.")
+        add("")
+    else:
+        add("**الأساس:** %s عنصر من %d مصادر، من %s لـ%s (%d أيام). المقارنة مع %s إلى %s. "
+            "بعد دمج الخبر اللي جاي من أكتر من مصدر: **%s قصة مختلفة** الأسبوع ده مقابل %s الأسبوع اللي فات."
+            % (fmt_num(res["items_now"]), res["sources_now"], w["start"], w["end"], w["days"],
+               w["prev_start"], w["prev_end"], fmt_num(res["stories_now"]), fmt_num(res["stories_prev"])))
         add("")
     if not res["movers"]:
         add("مفيش موضوع واحد فيه عناصر كفاية (%d على الأقل) عشان أقول عليه بيتحرك. "
@@ -664,11 +888,44 @@ def self_test():
     check("empty store has no movers", res["movers"] == [])
     check("snapshot tables are written", conn.execute("SELECT COUNT(*) n FROM analysis_runs").fetchone()["n"] == 1)
 
+    # عنوان قديم واحد مش حركة سوق
+    conn2 = _sq.connect(":memory:")
+    conn2.row_factory = _sq.Row
+    conn2.executescript(
+        "CREATE TABLE IF NOT EXISTS items(id INTEGER PRIMARY KEY, source_key TEXT, kind TEXT, url TEXT,"
+        " title TEXT, text TEXT, lang TEXT, day_local TEXT, published_at TEXT);"
+        "CREATE TABLE IF NOT EXISTS metrics(item_id INTEGER, name TEXT, value REAL);")
+    ensure_schema(conn2)
+    cfg2 = {"tags": [{"tag": "t1", "label_ar": "موضوع", "terms": ["تدريب"], "segment": "freelancers"}],
+            "thresholds": {"min_items_for_number": 5},
+            "analysis": {"top_n": 3, "min_items": 5, "evergreen_days": 90}}
+    for i in range(6):
+        conn2.execute("INSERT INTO items(source_key,kind,url,title,text,lang,day_local,published_at) "
+                      "VALUES(?,?,?,?,?,?,?,?)",
+                      ("youtube", "video", "https://x/%d" % i, "تدريب التسويق للمبتدئين %d" % i, "", "ar",
+                       "2026-12-09", "2019-03-01T00:00:00+00:00"))
+        conn2.execute("INSERT INTO metrics(item_id,name,value) VALUES(?,?,?)",
+                      (conn2.execute("SELECT last_insert_rowid() AS i").fetchone()["i"], "views", 5000000))
+    _t2, r2 = report_section(conn2, cfg2, today=date(2026, 12, 9))
+    check("one old evergreen video is not a mover", r2["movers"] == [], str([m["tag"] for m in r2["movers"]]))
+    check("no previous week never prints 'مقابل 0'", "مقابل 0" not in _t2, _t2[:120])
+
     # زاوية دايمًا موجودة
-    stat = {"n": 12, "change_pct": 60, "top_story": None, "top_youtube": None, "top_term": None,
-            "top_term_on_topic": False}
-    ang = _angle({"tag": "t1", "label_ar": "موضوع", "segment": "freelancers"}, stat, cfg)
+    stat = {"n": 12, "stories": 6, "sources": 2, "change_pct": 60, "job_ads": 0, "top_story": None,
+            "top_youtube": None, "top_term": None, "top_term_on_topic": False, "label_sources": {}}
+    ang = _angle({"tag": "t1", "label_ar": "موضوع", "segment": "freelancers"}, stat, cfg)[1]
     check("angle is always a non-empty sentence", isinstance(ang, str) and len(ang) > 20)
+    tag_demo = {"tag": "t1", "label_ar": "موضوع", "terms": ["تدريب"], "segment": "freelancers"}
+    stat_demo = {"n": 12, "stories": 9, "sources": 3, "change_pct": None, "job_ads": 0,
+                 "top_story": {"title": "خبر اتكرر في مصدرين", "sources": 2, "source_keys": ["rss", "hn"]},
+                 "top_youtube": None, "label_sources": {"rss": "مواقع", "hn": "هاكر نيوز"}}
+    sh1 = _angle(tag_demo, stat_demo, cfg, set())[0]
+    sh2 = _angle(tag_demo, stat_demo, cfg, {sh1})[0]
+    check("two movers never reuse the same angle shape", sh1 != sh2, "%s / %s" % (sh1, sh2))
+    fl = [v[0] for v in _CLOSE.values()]
+    co = [v[1] for v in _CLOSE.values()]
+    check("no two angle shapes share a closing sentence",
+          len(fl) == len(set(fl)) and len(co) == len(set(co)), "%d/%d" % (len(set(fl)), len(set(co))))
 
     print("")
     if fails:
