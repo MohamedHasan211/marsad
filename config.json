@@ -39,6 +39,9 @@
         "fiverr",
         "khamsat",
         "خمسات"
+      ],
+      "exclude": [
+        "فري لانسر جهادي"
       ]
     },
     {
@@ -46,18 +49,31 @@
       "label_ar": "شركات وموظفين",
       "segment": "companies",
       "terms": [
-        "شركة",
-        "شركات",
-        "موظفين",
-        "الموارد البشرية",
-        "إدارة الموارد البشرية",
-        "corporate",
-        "in-company",
-        "employees",
-        "hr",
+        "corporate learning",
+        "corporate training",
+        "employee training",
+        "hr manager",
+        "in-company training",
         "l&d",
         "learning and development",
-        "training budget"
+        "training budget",
+        "إدارة الموارد البشرية",
+        "الموارد البشرية",
+        "تدريب الشركات",
+        "تدريب الموظفين",
+        "شركات",
+        "فريق الموارد البشرية",
+        "مدير الموارد البشرية",
+        "موظفين"
+      ],
+      "exclude": [
+        "ناشئة",
+        "ناشئه",
+        "ناشيه",
+        "ستارت اب",
+        "startup",
+        "startups",
+        "الشركات الناشئة"
       ]
     },
     {
@@ -138,14 +154,121 @@
       "label_ar": "ريادة أعمال",
       "segment": null,
       "terms": [
-        "ريادة أعمال",
-        "رائد أعمال",
-        "ستارت أب",
-        "مشروع صغير",
+        "accelerator",
         "entrepreneur",
         "entrepreneurship",
+        "incubator",
+        "small business",
         "startup",
-        "small business"
+        "startups",
+        "الشركات الناشئة",
+        "حاضنة أعمال",
+        "رائد أعمال",
+        "ريادة أعمال",
+        "ستارت أب",
+        "ستارت اب",
+        "شركات ناشئة",
+        "مشروع صغير"
+      ]
+    },
+    {
+      "tag": "pricing",
+      "label_ar": "تسعير الخدمات",
+      "segment": "freelancers",
+      "terms": [
+        "تسعير",
+        "أسعار الخدمات",
+        "سعر الخدمة",
+        "رفع الأسعار",
+        "pricing",
+        "rate card",
+        "raise rates",
+        "price increase",
+        "hourly rate"
+      ]
+    },
+    {
+      "tag": "client_acquisition",
+      "label_ar": "جذب العملاء",
+      "segment": "freelancers",
+      "terms": [
+        "جذب عملاء",
+        "عملاء جدد",
+        "عميل جديد",
+        "كلاينت",
+        "client acquisition",
+        "lead generation",
+        "prospecting",
+        "find clients",
+        "cold email",
+        "outreach"
+      ]
+    },
+    {
+      "tag": "linkedin",
+      "label_ar": "لينكدإن",
+      "segment": null,
+      "terms": [
+        "لينكدإن",
+        "لينكدان",
+        "linkedin"
+      ]
+    },
+    {
+      "tag": "cv_profile",
+      "label_ar": "السيرة الذاتية والبروفايل",
+      "segment": "freelancers",
+      "terms": [
+        "السيرة الذاتية",
+        "سيره ذاتيه",
+        "بروفايل",
+        "cv",
+        "resume",
+        "portfolio",
+        "بورتفوليو"
+      ]
+    },
+    {
+      "tag": "remote_work",
+      "label_ar": "العمل عن بعد",
+      "segment": "freelancers",
+      "terms": [
+        "العمل عن بعد",
+        "شغل من البيت",
+        "remote work",
+        "work from home",
+        "remote job",
+        "workcation"
+      ]
+    },
+    {
+      "tag": "online_courses",
+      "label_ar": "كورسات أونلاين",
+      "segment": null,
+      "terms": [
+        "كورس أونلاين",
+        "دورة أونلاين",
+        "تدريب أونلاين",
+        "ويبينار",
+        "webinar",
+        "online course",
+        "e-learning",
+        "التعلم الإلكتروني",
+        "منصة تعليم"
+      ]
+    },
+    {
+      "tag": "money_terms",
+      "label_ar": "الفواتير والتحصيل",
+      "segment": "freelancers",
+      "terms": [
+        "فواتير",
+        "تحصيل",
+        "invoice",
+        "payment terms",
+        "late payment",
+        "مستحقات",
+        "الدفع"
       ]
     }
   ],
@@ -272,5 +395,11 @@
       "interval_minutes": 1440,
       "reason": "صفحات فيسبوك العامة مش بتتقرا من غير تسجيل دخول — دي المرحلة التانية"
     }
-  ]
+  ],
+  "analysis": {
+    "window_days": 7,
+    "top_n": 4,
+    "dedupe_threshold": 0.55,
+    "min_items": 5
+  }
 }
