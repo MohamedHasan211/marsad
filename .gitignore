@@ -1,0 +1,6 @@
+data/
+logs/
+reports/
+dashboard.html
+__pycache__/
+*.pyc
