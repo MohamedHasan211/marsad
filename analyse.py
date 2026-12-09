@@ -71,10 +71,16 @@ _EMOJI = re.compile("["
 
 
 def clean_title(text, limit=120):
-    """عنوان من غير إيموجي ولا مسافات زيادة، مقطوع عند حد."""
+    """عنوان من غير إيموجي ولا مسافات زيادة، ومقطوع عند آخر كلمة كاملة."""
     s = _EMOJI.sub(" ", str(text or ""))
     s = re.sub(r"\s+", " ", s).strip(" -–—:،,")
-    return s[:limit].strip()
+    if len(s) <= limit:
+        return s
+    cut = s[:limit]
+    sp = cut.rfind(" ")
+    if sp >= int(limit * 0.5):
+        cut = cut[:sp]
+    return cut.rstrip(" -–—:،,") + "…"
 
 
 def md_link(label, url):
@@ -701,11 +707,18 @@ def analyse(conn, cfg, days=7, top_n=None, threshold=None, today=None):
         used_shapes.add(shape)
         st["angle_shape"] = shape
         st["angle"] = text
+    used_open = set()
+    for st in movers:
+        oshape, otext = _opening(st, labels, used_open)
+        used_open.add(oshape)
+        st["opening_shape"] = oshape
+        st["opening"] = otext
     for st in stats:
         if id(st) not in mover_ids:
             shape, text = _angle(tag_map.get(st["tag"], {"tag": st["tag"]}), st, cfg, set())
             st["angle_shape"] = shape
             st["angle"] = text
+            st["opening_shape"], st["opening"] = _opening(st, labels, set())
     thin = [s for s in stats if not s["sufficient"]]
 
     result = {
@@ -760,6 +773,56 @@ def _change_text(s, min_n):
 _METRIC_AR = {"views": "مشاهدة", "score": "نقطة", "likes": "لايك", "comments": "كومنت"}
 
 
+_OPENING_ORDER = ("repeated_story", "sources_spread", "job_ads", "breadth", "engagement", "top_source", "plain")
+
+
+def _opening(s, labels_src, used=None):
+    """(شكل الجملة الافتتاحية، نصها) — مفيش شكل بيتكرر مرتين في تقرير واحد."""
+    used = used or set()
+    top = s.get("top_story") or {}
+    n, stories, srcs = s.get("n") or 0, s.get("stories") or 0, s.get("sources") or 0
+    job_ads = s.get("job_ads") or 0
+    src_names = [labels_src.get(k, k) for k in (s.get("source_keys") or [])]
+    src_txt = "، ".join(src_names[:3]) + (" وغيرها" if len(src_names) > 3 else "")
+    sc = s.get("source_counts") or {}
+    cands = []
+
+    if top.get("sources", 0) >= 2:
+        cands.append(("repeated_story",
+                      "فيه خبر واحد اتكرر فعلًا: «%s»، جه من %d مصادر (%s) في %d عنصر."
+                      % (clean_title(top.get("title") or "", 110), top["sources"],
+                         "، ".join(labels_src.get(k, k) for k in (top.get("source_keys") or [])[:3]),
+                         top.get("items", 0))))
+    if srcs >= 4:
+        cands.append(("sources_spread",
+                      "الموضوع ده جه من %d مصادر مختلفة (%s)." % (srcs, src_txt)))
+    if job_ads >= 3:
+        cands.append(("job_ads",
+                      "أغلب اللي اتجمع في الموضوع ده طلب توظيف: %s من %s."
+                      % (_nw(job_ads, "إعلان واحد", "إعلانين", "إعلانات", "إعلان"), fmt_num(n))))
+    if stories >= 20:
+        cands.append(("breadth",
+                      "%s قصة في أسبوع واحد ومفيش خبر واحد مسيطر — الموضوع بيتكلم من كل ناحية."
+                      % fmt_num(stories)))
+    b = s.get("engagement_basis") or {}
+    if b.get("value") and b.get("fresh"):
+        cands.append(("engagement",
+                      "أكتر حاجة اتشافت فيه: %s %s على «%s»."
+                      % (fmt_num(b["value"]), _METRIC_AR.get(b.get("metric"), "تفاعل"),
+                         clean_title(b.get("title") or "", 90))))
+    if sc:
+        k, v = max(sc.items(), key=lambda kv: kv[1])
+        cands.append(("top_source",
+                      "أكبر مصدر فيه: %s بـ%s." % (labels_src.get(k, k),
+                                                   _nw(v, "عنصر واحد", "عنصرين", "عناصر", "عنصر"))))
+    cands.append(("plain", "%s عنصر من %d مصادر (%s)." % (fmt_num(n), srcs, src_txt)))
+
+    for shape, text in cands:
+        if shape not in used:
+            return shape, text
+    return cands[0][0] + "_alt", cands[0][1]
+
+
 def _eng_text(s):
     b = s.get("engagement_basis") or {}
     if not b.get("value"):
@@ -787,25 +850,10 @@ def _mover_block(idx, s, labels, min_n, show_change=True):
     job_ads = s.get("job_ads") or 0
     n, stories, srcs = s.get("n") or 0, s.get("stories") or 0, s.get("sources") or 0
 
-    # الجملة الأولى من أقوى حقيقة عند الموضوع ده نفسه
-    if top.get("sources", 0) >= 2:
-        move.append("فيه خبر واحد اتكرر فعلًا: «%s»، جه من %d مصادر (%s) في %d عنصر."
-                    % (clean_title(top.get("title") or "", 110), top["sources"],
-                       "، ".join(labels_src.get(k, k) for k in (top.get("source_keys") or [])[:3]),
-                       top.get("items", 0)))
-    elif srcs >= 5:
-        move.append("الموضوع ده جه من %d مصادر مختلفة (%s) — أوسع انتشار في التقرير." % (srcs, src_txt))
-    elif job_ads >= 5 and job_ads >= 0.25 * max(n, 1):
-        move.append("أغلب اللي اتجمع في الموضوع ده طلب توظيف: %s من %s."
-                    % (_nw(job_ads, "إعلان واحد", "إعلانين", "إعلانات", "إعلان"), fmt_num(n)))
-    elif stories >= 40:
-        move.append("%s قصة في أسبوع واحد ومفيش خبر واحد مسيطر — الموضوع بيتكلم من كل ناحية."
-                    % fmt_num(stories))
-    else:
-        move.append("%s عنصر من %d مصادر (%s)، ومفيش خبر واحد اتكرر فيهم."
-                    % (fmt_num(n), srcs, src_txt))
-
-    if s.get("multi_story") and top.get("sources", 0) < 2:
+    if s.get("opening"):
+        move.append(s["opening"])
+    if s.get("multi_story") and (s.get("top_story") or {}).get("sources", 0) < 2 \
+            and s.get("opening_shape") != "top_source":
         move.append("%d قصة منهم اتكررت في أكتر من مصدر." % s["multi_story"])
     eng = _eng_text(s)
     if eng:
@@ -974,6 +1022,17 @@ def self_test():
     check("two movers never reuse the same angle shape", sh1 != sh2, "%s / %s" % (sh1, sh2))
     fl = [v[0] for v in _CLOSE.values()]
     co = [v[1] for v in _CLOSE.values()]
+    st_o = dict(stat_demo)
+    st_o["stories"] = 60
+    st_o["sources"] = 6
+    o1 = _opening(st_o, {}, set())[0]
+    o2 = _opening(st_o, {}, {o1})[0]
+    check("no two movers share an opening shape", o1 != o2, "%s / %s" % (o1, o2))
+    long_t = " ".join(["كلمة"] * 40)
+    cut = clean_title(long_t, 30)
+    toks = cut.rstrip("…").split(" ")
+    check("quoted titles cut at a word boundary",
+          cut.endswith("…") and all(t == "كلمة" for t in toks) and len(cut) <= 31, cut)
     check("no two angle shapes share a closing sentence",
           len(fl) == len(set(fl)) and len(co) == len(set(co)), "%d/%d" % (len(set(fl)), len(set(co))))
 
