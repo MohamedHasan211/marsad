@@ -1,5 +1,5 @@
 @echo off
-setlocal
+setlocal enabledelayedexpansion
 cd /d "%~dp0"
 set "PYTHONUTF8=1"
 set "PYTHONIOENCODING=utf-8"
@@ -26,20 +26,42 @@ if errorlevel 1 (
   exit /b 1
 )
 
+set "PYW="
+for /f "delims=" %%P in ('where pythonw 2^>nul') do (
+  if not defined PYW set "PYW=%%P"
+)
+if not defined PYW (
+  echo pythonw.exe was not found. Reinstall Python from python.org with the default options.
+  pause
+  exit /b 1
+)
+
 echo.
-echo Marsad - first collection from open sources.
-echo This takes 1 to 3 minutes. Nothing to configure.
-echo.
-%PY% "%~dp0marsad.py" collect --once
+echo Marsad - installing background collection.
+echo It will collect every 30 minutes, and start with Windows.
 echo.
 
+schtasks /Create /TN "Marsad\Collect" /TR "\"%PYW%\" \"%~dp0marsad.py\" tick" /SC MINUTE /MO 30 /F >nul 2>nul
+if errorlevel 1 (
+  echo Could not register the background task. Send this window's text back and stop here.
+  pause
+  exit /b 1
+)
+schtasks /Create /TN "Marsad\Tray" /TR "\"%PYW%\" \"%~dp0marsad.py\" tray" /SC ONLOGON /F >nul 2>nul
+
+echo Registered. First collection now, this takes a minute or two.
+echo.
+%PY% "%~dp0marsad.py" tick
+echo.
+
+start "" "%PYW%" "%~dp0marsad.py" tray
 if exist "%~dp0dashboard.html" start "" "%~dp0dashboard.html"
 
-echo Marsad keeps collecting while this window stays open.
-echo Close the window to stop. Everything collected stays in data\marsad.db
-echo Dashboard: dashboard.html     Daily report: reports\latest.md
+echo Done. From now on it runs on its own: no window to keep open.
+echo - Small indicator on screen: click it to open the numbers, right-click to collect now or close.
+echo - now.bat collects everything immediately when you want an answer today.
+echo - status.txt says the last time it collected.
+echo - To stop it for good: uninstall.bat
 echo.
-%PY% "%~dp0marsad.py" daemon
-echo.
-echo Marsad stopped.
-pause
+timeout /t 12 >nul
+exit /b 0
