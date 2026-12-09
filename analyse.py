@@ -13,6 +13,7 @@
 وتسجيل لقطة يومية في جدولين جداد (append-only) عشان يقدر يسأل عن الشهر اللي فات بعدين.
 """
 
+import collections
 import math
 import re
 from datetime import date, datetime, timedelta
@@ -340,7 +341,7 @@ def _job_score(title):
 # كل زاوية ليها قفلتها الخاصة — ممنوع نفس الجملة الأخيرة في تقرير واحد
 _CLOSE = {
     "repeated_story": (
-        "واقفل بسؤال مفتوح: مين فيكم شاف الخبر ده؟ واللي يرد، ابعتله موعد تشخيص 20 دقيقة.",
+        "واقفل بسؤال مفتوح واحد: مين فيكم شاف الخبر ده؟",
         "واقفل بطلب واحد: «ابعتلي اسم الشركة وأنا أقولك إيه اللي محتاج تدريب فعلًا» — مش بعرض ورشة في البوست."),
     "repeated_story_flip": (
         "وأول 5 ردود جدية تاخد تشخيص مجاني 20 دقيقة، مفيش حاجة تتباع في البوست نفسه.",
@@ -564,8 +565,20 @@ def analyse(conn, cfg, days=7, top_n=None, threshold=None, today=None):
         prev_rows = per_tag_prev.get(key, [])
         clusters = _cluster(now_rows, threshold) if now_rows else []
         sources = sorted({r["source_key"] for r in now_rows})
+        src_counts = collections.Counter(r["source_key"] for r in now_rows)
         eng_rows = [r for r in now_rows if r["eng"] > 0]
         eng = max((r["eng"] for r in eng_rows), default=0)
+        eng_basis = None
+        if eng_rows:
+            top_eng = max(eng_rows, key=lambda r: r["eng"])
+            metric = "views" if (top_eng.get("views") or 0) == top_eng["eng"] else (
+                "score" if (top_eng.get("score") or 0) == top_eng["eng"] else (
+                    "likes" if (top_eng.get("likes") or 0) == top_eng["eng"] else "comments"))
+            eng_basis = {"metric": metric,
+                         "source": labels.get(top_eng["source_key"], top_eng["source_key"]),
+                         "title": clean_title(top_eng.get("title") or "", 90),
+                         "value": int(eng),
+                         "fresh": _is_fresh(top_eng, start_s, today_s)}
         n_now, n_prev = len(now_rows), len(prev_rows)
         change = None
         if n_prev >= min_n and n_now >= 1:
@@ -656,7 +669,8 @@ def analyse(conn, cfg, days=7, top_n=None, threshold=None, today=None):
             "tag": key, "top_term_on_topic": on_topic, "label": tag.get("label_ar") or key, "segment": tag.get("segment"),
             "n": n_now, "n_prev": n_prev, "change_pct": change, "stories": len(clusters),
             "sources": len(sources), "source_keys": sources, "engagement": eng,
-            "engagement_items": len(eng_rows),
+            "source_counts": dict(src_counts),
+            "engagement_items": len(eng_rows), "engagement_basis": eng_basis,
             "top_story": top_cluster, "top_term": top_term, "top_youtube": top_youtube,
             "multi_story": len(multi), "fresh": len(fresh_rows), "stale": n_now - len(fresh_rows),
             "job_ads": len(job_ad_items),
@@ -743,34 +757,68 @@ def _change_text(s, min_n):
         _nw(s["n_prev"], "عنصر واحد", "عنصرين", "عناصر", "عنصر"), min_n)
 
 
-def _mover_block(idx, s, labels, min_n):
+_METRIC_AR = {"views": "مشاهدة", "score": "نقطة", "likes": "لايك", "comments": "كومنت"}
+
+
+def _eng_text(s):
+    b = s.get("engagement_basis") or {}
+    if not b.get("value"):
+        return None
+    unit = _METRIC_AR.get(b.get("metric"), "رقم تفاعل")
+    where = "مشاهدة يوتيوب" if b.get("metric") == "views" and "يوتيوب" in (b.get("source") or "") else (
+        "%s على %s" % (unit, b.get("source") or ""))
+    tail = "" if b.get("fresh") else " (منشور قديم، مش داخل حساب الترتيب)"
+    return "أعلى رقم تفاعل: %s %s على «%s»%s" % (fmt_num(b["value"]), where, b.get("title") or "", tail)
+
+
+def _mover_block(idx, s, labels, min_n, show_change=True):
     out = []
-    out.append("### %d) %s — %s عنصر، %s قصة، %d مصادر، %s"
-               % (idx, s["label"], fmt_num(s["n"]), fmt_num(s["stories"]),
-                  s["sources"], _change_text(s, min_n)))
+    head = "### %d) %s — %s عنصر، %s قصة، %d مصادر" % (
+        idx, s["label"], fmt_num(s["n"]), fmt_num(s["stories"]), s["sources"])
+    if show_change:
+        head += "، " + _change_text(s, min_n)
+    out.append(head)
     out.append("")
     move = []
     labels_src = s.get("label_sources") or {}
     top = s.get("top_story") or {}
+    src_names = [labels_src.get(k, k) for k in (s.get("source_keys") or [])]
+    src_txt = "، ".join(src_names[:3]) + (" وغيرها" if len(src_names) > 3 else "")
+    job_ads = s.get("job_ads") or 0
+    n, stories, srcs = s.get("n") or 0, s.get("stories") or 0, s.get("sources") or 0
+
+    # الجملة الأولى من أقوى حقيقة عند الموضوع ده نفسه
     if top.get("sources", 0) >= 2:
-        names = "، ".join(labels_src.get(k, k) for k in (top.get("source_keys") or [])[:4])
-        move.append("الخبر اللي اتكرر فعلًا: «%s» — جه من %d مصادر (%s)، و%d عنصر."
-                    % (clean_title(top.get("title") or "", 120), top["sources"], names, top.get("items", 0)))
-    if s.get("multi_story"):
-        move.append("%d قصة من %d اتكررت في أكتر من مصدر."
-                    % (s["multi_story"], s.get("stories", 0)))
-    elif s.get("stories"):
-        move.append("%d قصة، مفيش واحدة فيهم اتكررت في أكتر من مصدر — يعني الخبر لسه في مكان واحد."
-                    % s["stories"])
-    if s.get("stale"):
-        move.append("%s (منشور قبل 90 يوم) اتشال من حساب التفاعل."
-                    % _nw(s["stale"], "عنصر قديم واحد", "عنصرين قدام", "عناصر قديمة", "عنصر قديم"))
-    if s["engagement"]:
-        move.append("أعلى تفاعل على عنصر واحد: %s، و%s عندهم أرقام تفاعل متاحة."
-                    % (fmt_num(s["engagement"]),
-                       _nw(s.get("engagement_items", 0), "عنصر واحد", "عنصرين", "عناصر", "عنصر")))
-    if not move:
-        move.append("عناصره مبعثرة على %s قصة من غير خبر واحد مسيطر." % fmt_num(s["stories"]))
+        move.append("فيه خبر واحد اتكرر فعلًا: «%s»، جه من %d مصادر (%s) في %d عنصر."
+                    % (clean_title(top.get("title") or "", 110), top["sources"],
+                       "، ".join(labels_src.get(k, k) for k in (top.get("source_keys") or [])[:3]),
+                       top.get("items", 0)))
+    elif srcs >= 5:
+        move.append("الموضوع ده جه من %d مصادر مختلفة (%s) — أوسع انتشار في التقرير." % (srcs, src_txt))
+    elif job_ads >= 5 and job_ads >= 0.25 * max(n, 1):
+        move.append("أغلب اللي اتجمع في الموضوع ده طلب توظيف: %s من %s."
+                    % (_nw(job_ads, "إعلان واحد", "إعلانين", "إعلانات", "إعلان"), fmt_num(n)))
+    elif stories >= 40:
+        move.append("%s قصة في أسبوع واحد ومفيش خبر واحد مسيطر — الموضوع بيتكلم من كل ناحية."
+                    % fmt_num(stories))
+    else:
+        move.append("%s عنصر من %d مصادر (%s)، ومفيش خبر واحد اتكرر فيهم."
+                    % (fmt_num(n), srcs, src_txt))
+
+    if s.get("multi_story") and top.get("sources", 0) < 2:
+        move.append("%d قصة منهم اتكررت في أكتر من مصدر." % s["multi_story"])
+    eng = _eng_text(s)
+    if eng:
+        move.append(eng + ".")
+    if not eng and s.get("change_pct") is None:
+        sc = s.get("source_counts") or {}
+        if sc:
+            k, v = max(sc.items(), key=lambda kv: kv[1])
+            move.append("أكبر مصدر فيه: %s بـ%s." % (labels_src.get(k, k),
+                                                     _nw(v, "عنصر واحد", "عنصرين", "عناصر", "عنصر")))
+    if s.get("change_pct") is not None:
+        d = s["change_pct"]
+        move.append("عن الأسبوع اللي فات: %s%d%%." % ("+" if d >= 0 else "", d))
     out.append("**اللي بيتحرك:** " + " ".join(move))
     out.append("")
     if s["evidence"]:
@@ -800,7 +848,8 @@ def report_section(conn, cfg, days=7, top_n=None, today=None):
         add("")
         add("> **مفيش أسبوع سابق في المخزن لسه، فمفيش مقارنة أسبوعية.** الأرقام اللي تحت هي حجم الكلام "
             "الأسبوع ده: عدد العناصر، عدد القصص، عدد المصادر، والتفاعل. أول مقارنة حقيقية تبقى متاحة بعد "
-            "ما يعدّي أسبوع كامل من الجمع — ومش هحسبها قبل كده.")
+            "ما يعدّي أسبوع كامل من الجمع — ومش هحسبها قبل كده. وأي عنصر منشور قبل 90 يوم بيتشال من "
+            "حساب التفاعل، فالترتيب مبني على الجديد بس.")
         add("")
     else:
         add("**الأساس:** %s عنصر من %d مصادر، من %s لـ%s (%d أيام). المقارنة مع %s إلى %s. "
@@ -813,7 +862,8 @@ def report_section(conn, cfg, days=7, top_n=None, today=None):
             "ده مش رأي، ده اللي المخزن فيه." % res["min_n"])
         add("")
     for i, s in enumerate(res["movers"], 1):
-        for line in _mover_block(i, s, res["labels"], res["min_n"]):
+        for line in _mover_block(i, s, res["labels"], res["min_n"],
+                                 show_change=res["items_prev"] > 0):
             add(line)
 
     thin_some = [s for s in res["thin"] if s["n"] > 0]
