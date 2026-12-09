@@ -995,12 +995,99 @@ def collect_hn(cfg, src, log):
     return requests, items, errors
 
 
+def _tg_views(txt):
+    """«1.2K» من معاينة تليجرام → 1200."""
+    t = (txt or "").strip().replace("\u00a0", "").replace(" ", "")
+    m = re.match(r"^([\d.,]+)([KkMm]?)$", t)
+    if not m:
+        return None
+    try:
+        n = float(m.group(1).replace(",", ""))
+    except ValueError:
+        return None
+    suf = m.group(2).lower()
+    if suf == "k":
+        n *= 1000
+    elif suf == "m":
+        n *= 1000000
+    return int(n)
+
+
+def _tg_lang(text):
+    for ch in text or "":
+        if "\u0600" <= ch <= "\u06ff":
+            return "ar"
+    return "en"
+
+
+def parse_telegram_page(page, channel):
+    """رسائل صفحة t.me/s/<channel> — معاينة عامة، مفيش حساب ومفيش API."""
+    out = []
+    for chunk in re.split(r'data-post="', page)[1:]:
+        post = chunk.split('"', 1)[0]
+        if "/" not in post:
+            continue
+        msg_id = post.split("/")[-1]
+        m = re.search(r'class="tgme_widget_message_text[^"]*"[^>]*>(.*?)</div>', chunk, re.S)
+        if not m:
+            continue
+        text = strip_html(m.group(1), 3000)
+        text = (text or "").strip()
+        if len(text) < 15:
+            continue
+        t = re.search(r'<time datetime="([^"]+)"', chunk)
+        pub = parse_iso(t.group(1)) if t else None
+        v = re.search(r'class="tgme_widget_message_views">([^<]+)<', chunk)
+        views = _tg_views(v.group(1)) if v else None
+        first = text.split("\n", 1)[0].strip()
+        title = first[:240] if len(first) >= 15 else text[:240]
+        out.append({
+            "external_id": "tg-%s-%s" % (channel, msg_id),
+            "kind": "post",
+            "url": "https://t.me/%s/%s" % (channel, msg_id),
+            "title": title,
+            "author": channel,
+            "published_at": iso(pub) if pub else None,
+            "published_approx": False,
+            "text": text,
+            "lang": _tg_lang(text),
+            "raw": {"channel": channel, "message_id": msg_id},
+            "metrics": ([{"name": "views", "value": views, "unit": "views",
+                          "basis": "معاينة قناة تليجرام العامة"}] if views else []),
+        })
+    return out
+
+
+def collect_telegram(cfg, src, log):
+    requests, items, errors = 0, [], []
+    for ch in src.get("channels", []):
+        ch = (ch or "").strip().lstrip("@")
+        if not ch:
+            continue
+        url = "https://t.me/s/" + ch
+        try:
+            page = http_get_text(url, cfg, accept_lang="ar")
+            requests += 1
+            got = parse_telegram_page(page, ch)
+            if not got:
+                errors.append(ch + ": الصفحة رجعت من غير رسائل — يمكن المعاينة اتقفلت للقناة دي")
+                continue
+            items.extend(got)
+            log.info("telegram [%s]: %d عنصر", ch, len(got))
+        except FetchError as e:
+            errors.append(ch + ": " + str(e))
+        except Exception as e:
+            errors.append(ch + ": " + type(e).__name__ + ": " + str(e))
+    return requests, items, errors
+
+
 COLLECTORS = {
     "rss": collect_rss,
     "google_news": collect_google_news,
     "youtube": collect_youtube,
     "reddit": collect_reddit,
     "hn": collect_hn,
+    "telegram": collect_telegram,
 }
 
 
