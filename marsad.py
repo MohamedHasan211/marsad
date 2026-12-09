@@ -1730,6 +1730,185 @@ def cmd_collect(cfg, log, only=None, loop=False):
     return 0
 
 
+
+# ---------------------------------------------------------------- background / now / tray
+
+def status_snapshot(conn):
+    last_run = conn.execute("SELECT MAX(finished_at) m FROM runs").fetchone()["m"]
+    last_ok = conn.execute("SELECT MAX(last_ok_at) m FROM source_state").fetchone()["m"]
+    row = conn.execute(
+        "SELECT last_error FROM source_state WHERE last_error IS NOT NULL "
+        "ORDER BY last_run_at DESC LIMIT 1").fetchone()
+    today_n = conn.execute("SELECT COUNT(*) n FROM items WHERE day_local=?",
+                           (local_day(),)).fetchone()["n"]
+    total = conn.execute("SELECT COUNT(*) n FROM items").fetchone()["n"]
+    return {"last_run": last_run, "last_ok": last_ok,
+            "error": row["last_error"] if row else None,
+            "today": today_n, "total": total}
+
+
+def write_status_file(conn):
+    """ملف صغير بيبان منه إن الأداة شغالة، حتى لو الواجهة مقفولة."""
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    s = status_snapshot(conn)
+    line = ("شغال — آخر جمع: %s — النهاردة: %s عنصر — إجمالي: %s" % (
+        fmt_when(s["last_ok"]), fmt_num(s["today"]), fmt_num(s["total"])))
+    if s["error"]:
+        line += " — آخر تحذير: " + s["error"][:120]
+    (ROOT / "status.txt").write_text(line + "\n", encoding="utf-8")
+    return s
+
+
+def cmd_tick(cfg, log):
+    """الدورة الخفيفة: بتجمع المصادر اللي فات معادها بس، وبعدين تقفل."""
+    conn = connect()
+    sync_sources(conn, cfg)
+    results = collect_all(cfg, conn, log)
+    if results:
+        write_report(cfg, conn, log)
+        write_dashboard(cfg, conn, log)
+    s = write_status_file(conn)
+    log.info("tick: %d مصدر، جديد %d، إجمالي %d", len(results),
+             sum(r["new"] for r in results), s["total"])
+    return 0
+
+
+def cmd_now(cfg, log):
+    """كل حاجة دلوقتي، بأقصى سرعة معقولة."""
+    import webbrowser
+    fast = json.loads(json.dumps(cfg))
+    fast.setdefault("collection", {})
+    fast["collection"]["min_host_gap_seconds"] = 1.0
+    fast["collection"]["request_timeout_seconds"] = 20
+    for src in fast.get("sources", []):
+        if src.get("kind") == "youtube":
+            src["enrich_top_per_query"] = 4
+    conn = connect()
+    sync_sources(conn, fast)
+    print("بجمع كل المصادر دلوقتي، بسرعة. ده بياخد دقيقة أو اتنين.")
+    results = collect_all(fast, conn, log, ignore_schedule=True)
+    write_report(cfg, conn, log)
+    path, nums = write_dashboard(cfg, conn, log)
+    write_status_file(conn)
+    print("خلصت: %s عنصر النهاردة، %s إجمالي." % (
+        fmt_num(nums["volume"]["today"]), fmt_num(nums["volume"]["total"])))
+    try:
+        webbrowser.open(path.resolve().as_uri())
+    except Exception:
+        pass
+    return 0
+
+
+def cmd_tray(cfg, log):
+    """مؤشر صغير فوق الشاشة: بيقول شغال ولا لأ، وآخر جمع إمتى. دوس عليه يفتح الأرقام."""
+    try:
+        import tkinter as tk
+        import webbrowser
+        import subprocess
+    except Exception:
+        write_status_file(connect())
+        return 0
+
+    conn = connect()
+
+    def snapshot():
+        try:
+            return status_snapshot(conn)
+        except Exception:
+            return {"last_run": None, "last_ok": None, "error": None, "today": 0, "total": 0}
+
+    root = tk.Tk()
+    root.title("مرصد")
+    try:
+        root.overrideredirect(True)
+        root.attributes("-topmost", True)
+    except Exception:
+        pass
+    root.configure(bg="#12151c")
+    w, h = 250, 62
+    try:
+        sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
+        root.geometry("%dx%d+%d+%d" % (w, h, sw - w - 24, sh - h - 70))
+    except Exception:
+        root.geometry("%dx%d" % (w, h))
+
+    label = tk.Label(root, text="", bg="#12151c", fg="#9aa3b2",
+                     font=("Segoe UI", 9), justify="right", anchor="e", padx=10, pady=6)
+    label.pack(fill="both", expand=True)
+
+    state = {"x": 0, "y": 0, "moved": False}
+
+    def open_dashboard(event=None):
+        try:
+            webbrowser.open(DASHBOARD_PATH.resolve().as_uri())
+        except Exception:
+            pass
+
+    def collect_now(event=None):
+        try:
+            subprocess.Popen([sys.executable, str(ROOT / "marsad.py"), "now"],
+                             creationflags=0x08000000 if os.name == "nt" else 0)
+        except Exception:
+            pass
+
+    def close(event=None):
+        root.destroy()
+
+    menu = tk.Menu(root, tearoff=0)
+    menu.add_command(label="افتح الأرقام", command=open_dashboard)
+    menu.add_command(label="اجمع دلوقتي", command=collect_now)
+    menu.add_separator()
+    menu.add_command(label="إغلاق المؤشر", command=close)
+
+    def press(e):
+        state["x"], state["y"], state["moved"] = e.x, e.y, False
+
+    def drag(e):
+        root.geometry("+%d+%d" % (root.winfo_x() + e.x - state["x"],
+                                  root.winfo_y() + e.y - state["y"]))
+        state["moved"] = True
+
+    def release(e):
+        if not state["moved"]:
+            open_dashboard()
+
+    def popup(e):
+        try:
+            menu.tk_popup(e.x_root, e.y_root)
+        except Exception:
+            pass
+
+    for wdg in (root, label):
+        wdg.bind("<ButtonPress-1>", press)
+        wdg.bind("<B1-Motion>", drag)
+        wdg.bind("<ButtonRelease-1>", release)
+        wdg.bind("<Button-3>", popup)
+
+    def refresh():
+        s = snapshot()
+        last = parse_iso(s["last_ok"])
+        fresh = last and (now_utc() - last) < timedelta(minutes=90)
+        if s["error"] and not fresh:
+            color, head = "#fbbf24", "● مرصد — فيه تحذير"
+        elif fresh:
+            color, head = "#4ade80", "● مرصد شغال"
+        else:
+            color, head = "#9aa3b2", "● مرصد — مستني الدورة الجاية"
+        label.config(text="%s\nآخر جمع %s • %s النهاردة" % (
+            head, fmt_when(s["last_ok"]), fmt_num(s["today"])), fg=color)
+        try:
+            root.after(60000, refresh)
+        except Exception:
+            pass
+
+    refresh()
+    try:
+        root.mainloop()
+    except Exception:
+        pass
+    return 0
+
+
 def main(argv=None):
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -1741,7 +1920,10 @@ def main(argv=None):
     pc = sub.add_parser("collect", help="دورة جمع")
     pc.add_argument("--source", default=None, help="مصدر واحد بس")
     pc.add_argument("--once", action="store_true", help="متجاهل الفترات، اجمع الكل دلوقتي")
-    sub.add_parser("daemon", help="جمع مستمر")
+    sub.add_parser("daemon", help="جمع مستمر في نافذة")
+    sub.add_parser("tick", help="دورة خفيفة واحدة (دي اللي بتشتغل في الخلفية)")
+    sub.add_parser("now", help="اجمع كل حاجة دلوقتي بسرعة")
+    sub.add_parser("tray", help="المؤشر الصغير")
     pr = sub.add_parser("report", help="اكتب تقرير اليوم")
     pr.add_argument("--day", default=None)
     sub.add_parser("dashboard", help="ابني صفحة الأرقام")
@@ -1757,6 +1939,12 @@ def main(argv=None):
 
     if args.cmd == "daemon":
         return cmd_collect(cfg, log, loop=True)
+    if args.cmd == "tick":
+        return cmd_tick(cfg, log)
+    if args.cmd == "now":
+        return cmd_now(cfg, log)
+    if args.cmd == "tray":
+        return cmd_tray(cfg, log)
     if args.cmd == "collect":
         return cmd_collect(cfg, log, only=args.source, loop=False)
     if args.cmd == "report":
