@@ -1968,6 +1968,244 @@ def cmd_now(cfg, log):
     return 0
 
 
+# ---------------------------------------------------------------- المهام المجدولة
+# المهمة بتتسجل من XML عشان نقدر نخلي ويندوز يلحق الدورة اللي فاتت أول ما الجهاز يصحى،
+# من غير ما نطلب منه يصحّي الجهاز نفسه.
+IS_WINDOWS = os.name == "nt"
+TASK_COLLECT = "Marsad\\Collect"
+TASK_TRAY = "Marsad\\Tray"
+
+TASK_XML_TEMPLATE = "\n".join([
+    '<?xml version="1.0" encoding="UTF-16"?>',
+    '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">',
+    "  <RegistrationInfo>",
+    "    <Description>@DESCRIPTION@</Description>",
+    "  </RegistrationInfo>",
+    "  <Triggers>",
+    "    <CalendarTrigger>",
+    "      <StartBoundary>@START@</StartBoundary>",
+    "      <Enabled>true</Enabled>",
+    "      <ScheduleByDay>",
+    "        <DaysInterval>1</DaysInterval>",
+    "      </ScheduleByDay>",
+    "      <Repetition>",
+    "        <Interval>@INTERVAL@</Interval>",
+    "        <Duration>P1D</Duration>",
+    "        <StopAtDurationEnd>false</StopAtDurationEnd>",
+    "      </Repetition>",
+    "    </CalendarTrigger>",
+    "  </Triggers>",
+    "  <Principals>",
+    '    <Principal id="Author">',
+    "      <UserId>@USERID@</UserId>",
+    "      <LogonType>InteractiveToken</LogonType>",
+    "      <RunLevel>LeastPrivilege</RunLevel>",
+    "    </Principal>",
+    "  </Principals>",
+    "  <Settings>",
+    "    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>",
+    "    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>",
+    "    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>",
+    "    <AllowHardTerminate>true</AllowHardTerminate>",
+    "    <StartWhenAvailable>true</StartWhenAvailable>",
+    "    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>",
+    "    <IdleSettings>",
+    "      <StopOnIdleEnd>false</StopOnIdleEnd>",
+    "      <RestartOnIdle>false</RestartOnIdle>",
+    "    </IdleSettings>",
+    "    <AllowStartOnDemand>true</AllowStartOnDemand>",
+    "    <Enabled>true</Enabled>",
+    "    <Hidden>false</Hidden>",
+    "    <RunOnlyIfIdle>false</RunOnlyIfIdle>",
+    "    <WakeToRun>false</WakeToRun>",
+    "    <ExecutionTimeLimit>PT2H</ExecutionTimeLimit>",
+    "    <Priority>7</Priority>",
+    "  </Settings>",
+    '  <Actions Context="Author">',
+    "    <Exec>",
+    "      <Command>@COMMAND@</Command>",
+    "      <Arguments>@ARGUMENTS@</Arguments>",
+    "      <WorkingDirectory>@WORKDIR@</WorkingDirectory>",
+    "    </Exec>",
+    "  </Actions>",
+    "</Task>",
+])
+
+
+def _win_path(value):
+    return str(value).replace("/", "\\")
+
+
+def _xml_escape(text):
+    s = str(text or "")
+    for a, b in (("&", "&amp;"), ("<", "&lt;"), (">", "&gt;"), ('"', "&quot;"), ("'", "&apos;")):
+        s = s.replace(a, b)
+    return s
+
+
+def current_user_id():
+    user = os.environ.get("USERNAME") or os.environ.get("USER") or ""
+    domain = os.environ.get("USERDOMAIN") or ""
+    return ("%s\\%s" % (domain, user)) if domain and user else user
+
+
+def pythonw_path():
+    exe = Path(sys.executable)
+    try:
+        cand = exe.with_name("pythonw.exe")
+        if cand.exists():
+            return cand
+    except Exception:
+        pass
+    return exe
+
+
+def task_xml(pyw, script, args, every_minutes=30, description="Marsad collect"):
+    start = (datetime.now() + timedelta(minutes=1)).replace(microsecond=0)
+    return (TASK_XML_TEMPLATE
+            .replace("@DESCRIPTION@", _xml_escape(description))
+            .replace("@START@", start.strftime("%Y-%m-%dT%H:%M:%S"))
+            .replace("@INTERVAL@", "PT%dM" % int(every_minutes))
+            .replace("@USERID@", _xml_escape(current_user_id()))
+            .replace("@COMMAND@", _xml_escape(_win_path(pyw)))
+            .replace("@ARGUMENTS@", _xml_escape('"%s" %s' % (_win_path(script), args)))
+            .replace("@WORKDIR@", _xml_escape(_win_path(Path(script).resolve().parent))))
+
+
+def read_task_xml(name):
+    import subprocess
+    try:
+        proc = subprocess.run(["schtasks", "/query", "/tn", name, "/xml"],
+                              capture_output=True, timeout=40)
+    except Exception:
+        return None
+    raw = proc.stdout or b""
+    if not raw.strip():
+        return None
+    for enc in ("utf-16", "utf-16-le", "utf-8", "cp1252"):
+        try:
+            text = raw.decode(enc)
+        except Exception:
+            continue
+        if "<Task" in text:
+            i = text.find("<?xml")
+            return (text[i:] if i > 0 else text).strip()
+    return None
+
+
+def xml_start_when_available(xml_text):
+    if not xml_text:
+        return None
+    m = re.search(r"<StartWhenAvailable>\s*(true|false)\s*</StartWhenAvailable>",
+                  xml_text, re.S | re.I)
+    return None if not m else m.group(1).lower() == "true"
+
+
+def xml_with_start_when_available(xml_text, on=True):
+    if not xml_text or "<Settings" not in xml_text or "<Task" not in xml_text:
+        return None
+    val = "true" if on else "false"
+    if re.search(r"<StartWhenAvailable>.*?</StartWhenAvailable>", xml_text, re.S):
+        out = re.sub(r"<StartWhenAvailable>.*?</StartWhenAvailable>",
+                     "<StartWhenAvailable>%s</StartWhenAvailable>" % val, xml_text, flags=re.S)
+    else:
+        m = re.search(r"<Settings[^>]*>", xml_text)
+        out = (xml_text[:m.end()] + "<StartWhenAvailable>%s</StartWhenAvailable>" % val
+               + xml_text[m.end():])
+    if re.search(r"<WakeToRun>.*?</WakeToRun>", out, re.S):
+        out = re.sub(r"<WakeToRun>.*?</WakeToRun>", "<WakeToRun>false</WakeToRun>", out, flags=re.S)
+    else:
+        m = re.search(r"<StartWhenAvailable>.*?</StartWhenAvailable>", out, re.S)
+        out = out[:m.end()] + "<WakeToRun>false</WakeToRun>" + out[m.end():]
+    return out
+
+
+def register_task_xml(name, xml_text):
+    import subprocess
+    tmp = Path(os.environ.get("TEMP") or "/tmp") / "marsad-task.xml"
+    try:
+        tmp.write_bytes(b"\xff\xfe" + xml_text.encode("utf-16-le"))
+    except Exception as exc:
+        return False, "could not write the task file: %s" % exc
+    try:
+        proc = subprocess.run(["schtasks", "/Create", "/TN", name, "/XML", str(tmp), "/F"],
+                              capture_output=True, text=True, encoding="utf-8", errors="replace")
+        return proc.returncode == 0, ((proc.stdout or "") + (proc.stderr or "")).strip()
+    except Exception as exc:
+        return False, "%s: %s" % (type(exc).__name__, exc)
+    finally:
+        try:
+            tmp.unlink()
+        except Exception:
+            pass
+
+
+def task_start_when_available(name):
+    xml = read_task_xml(name)
+    if not xml:
+        return None
+    val = xml_start_when_available(xml)
+    return bool(val) if val is not None else False
+
+
+def fix_task(name, create=None):
+    rep = {"name": name, "existed": False, "before": None, "after": None, "ok": False, "note": ""}
+    xml = read_task_xml(name)
+    if not xml:
+        if create is None:
+            rep["note"] = "not registered on this machine"
+            return rep
+        ok, out = register_task_xml(name, create)
+        rep["after"] = task_start_when_available(name)
+        rep["ok"] = bool(ok) and rep["after"] is True
+        rep["note"] = "created from the built-in XML" if ok else (out or "create refused")[:200]
+        return rep
+    rep["existed"] = True
+    rep["before"] = xml_start_when_available(xml)
+    new = xml_with_start_when_available(xml, True)
+    if not new:
+        rep["note"] = "the exported task has no Settings block"
+        return rep
+    ok, out = register_task_xml(name, new)
+    rep["after"] = task_start_when_available(name)
+    rep["ok"] = bool(ok) and rep["after"] is True
+    if not ok:
+        rep["note"] = (out or "re-register refused")[:200]
+    return rep
+
+
+def cmd_tasks(cfg=None, log=None):
+    """بتسجل مهمة الجمع بحيث تلحق الدورة اللي فاتت أول ما الجهاز يصحى، وتتأكد إنها مسجلة."""
+    print("Marsad - scheduled tasks")
+    if not IS_WINDOWS:
+        print("MISMATCH this runs on Windows only.")
+        return 1
+    script = Path(__file__).resolve()
+    rep = fix_task(TASK_COLLECT, task_xml(pythonw_path(), script, "tick", every_minutes=30))
+    bad = []
+    if rep["after"] is None:
+        print("MISMATCH %-16s could not be registered: %s" % (rep["name"], rep["note"] or "unknown"))
+        bad.append(rep["name"])
+    else:
+        print("%-8s %-16s StartWhenAvailable %s -> %s"
+              % ("OK" if rep["ok"] else "MISMATCH", rep["name"], rep["before"], rep["after"]))
+        if rep["note"]:
+            print("         %s" % rep["note"])
+        if not rep["ok"]:
+            bad.append(rep["name"])
+    # المؤشر: بيتسجل عند الدخول، ومحتاجش لحوق لأن الدخول نفسه هو المشغّل
+    cmd = 'schtasks /Create /TN "%s" /TR "\"%s\" \"%s\" tray" /SC ONLOGON /F' % (
+        TASK_TRAY, _win_path(pythonw_path()), _win_path(script))
+    import subprocess
+    proc = subprocess.run(cmd, shell=True, capture_output=True, text=True,
+                          encoding="utf-8", errors="replace")
+    print("%-8s %-16s at logon" % ("OK" if proc.returncode == 0 else "NOTE", TASK_TRAY))
+    print("")
+    print("WakeToRun stays false: a missed run starts when the machine wakes, and the task never")
+    print("wakes the machine itself.")
+    return 0 if not bad else 1
+
+
 def cmd_tray(cfg, log):
     """مؤشر صغير فوق الشاشة: بيقول شغال ولا لأ، وآخر جمع إمتى. دوس عليه يفتح الأرقام."""
     try:
@@ -2103,6 +2341,7 @@ def main(argv=None):
     sub.add_parser("history", help="لقطات الموضوعات اليومية")
     sub.add_parser("status", help="حالة المصادر")
     sub.add_parser("doctor", help="فحص الجهاز والمصادر")
+    sub.add_parser("tasks", help="تسجيل مهام الخلفية بحيث تلحق بعد النوم")
     args = p.parse_args(argv)
 
     log = setup_logging(verbose=True)
@@ -2114,6 +2353,8 @@ def main(argv=None):
         return cmd_tick(cfg, log)
     if args.cmd == "now":
         return cmd_now(cfg, log)
+    if args.cmd == "tasks":
+        return cmd_tasks(cfg, log)
     if args.cmd == "tray":
         return cmd_tray(cfg, log)
     if args.cmd == "collect":
