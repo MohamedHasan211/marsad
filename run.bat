@@ -38,16 +38,15 @@ if not defined PYW (
 
 echo.
 echo Marsad - installing background collection.
-echo It will collect every 30 minutes, and start with Windows.
+echo It will collect every 30 minutes, start with Windows, and catch up after sleep.
 echo.
 
-schtasks /Create /TN "Marsad\Collect" /TR "\"%PYW%\" \"%~dp0marsad.py\" tick" /SC MINUTE /MO 30 /F >nul 2>nul
+%PY% "%~dp0marsad.py" tasks
 if errorlevel 1 (
-  echo Could not register the background task. Send this window's text back and stop here.
+  echo Could not register the background tasks. Send this window's text back and stop here.
   pause
   exit /b 1
 )
-schtasks /Create /TN "Marsad\Tray" /TR "\"%PYW%\" \"%~dp0marsad.py\" tray" /SC ONLOGON /F >nul 2>nul
 
 echo Registered. First collection now, this takes a minute or two.
 echo.
